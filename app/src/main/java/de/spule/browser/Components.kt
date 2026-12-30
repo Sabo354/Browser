@@ -143,6 +143,10 @@ class Components(private val context: Application) {
     val notifications by lazy { NotificationsDelegate(NotificationManagerCompat.from(context)) }
     val uploads by lazy { FileUploadsDirCleaner(scope) { context.cacheDir } }
     val player = PlayerBridge()
+    val groups by lazy {
+        val prefs = context.getSharedPreferences("tab_groups", Context.MODE_PRIVATE)
+        TabGroups(prefs.getString("groups", null)) { prefs.edit().putString("groups", it).apply() }
+    }
 
     val store: BrowserStore by lazy {
         BrowserStore(
@@ -159,6 +163,7 @@ class Components(private val context: Application) {
                 FileUploadsDirCleanerMiddleware(uploads),
                 TranslationsMiddleware(engine, scope, isTranslationsEnabled = { true }),
                 player.middleware,
+                groups.middleware,
             ) + EngineMiddleware.create(engine),
         ).also { icons.install(engine, it) }
     }
@@ -174,6 +179,12 @@ class Components(private val context: Application) {
     // Erweiterungen
     private val addonUpdater by lazy { DefaultAddonUpdater(context, store = store) }
     val addons by lazy { AddonManager(store, engine, AMOAddonsProvider(context, client, maxCacheAgeInMinutes = 24 * 60), addonUpdater) }
+
+    /** Neuer Tab mit Startseite, auf Wunsch in einer Gruppe. */
+    fun newTab(private: Boolean, group: TabGroup? = null) {
+        val id = tabs.addTab(HOME, private = private)
+        if (group != null && group.private == private) groups.assign(listOf(id), group.id)
+    }
 
     fun start() {
         applySettings()
@@ -203,6 +214,7 @@ class Components(private val context: Application) {
     private suspend fun restoreTabs() {
         val timeout = settings.closeTabsAfterDays.takeIf { it > 0 }?.let { TimeUnit.DAYS.toMillis(it.toLong()) } ?: Long.MAX_VALUE
         tabs.restore(sessionStorage, timeout)
+        groups.retain(store.state.tabs.map { it.id }.toSet())
         if (!settings.legacyImported) importLegacy()
         val current = store.state.selectedTab
         if (current == null || settings.startWith == "home" && current.content.url != HOME) tabs.addTab(HOME)

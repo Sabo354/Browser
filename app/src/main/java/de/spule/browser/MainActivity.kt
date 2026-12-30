@@ -463,6 +463,7 @@ class MainActivity : AppCompatActivity(), PlayerView.Host, PlayerBridge.Listener
 /** Löscht Tabs, Verlauf, Cookies, Cache, Berechtigungen und die Download-Liste. */
 fun clearEverything(c: Components, done: () -> Unit) {
     c.tabs.removeAllTabs(false)
+    c.groups.clear()
     c.downloads.removeAllDownloads()
     c.scope.launch {
         c.history.deleteEverything()

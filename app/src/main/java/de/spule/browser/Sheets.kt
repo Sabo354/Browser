@@ -62,8 +62,11 @@ fun MenuSheet(a: MainActivity, tab: TabSessionState?) = Sheet(a) {
         }
         Spacer(Modifier.height(10.dp))
     }
-    Entry("Neuer Tab", icon = R.drawable.ic_add) { run { c.tabs.addTab(HOME) } }
+    val group = c.groups.of(tab?.id)
+    if (group != null) Entry("Neuer Tab in „${group.name}“", leading = { GroupDot(group.color, 24.dp) }) { run { c.newTab(group.private, group) } }
+    Entry(if (group != null) "Neuer Tab ohne Gruppe" else "Neuer Tab", icon = R.drawable.ic_add) { run { c.tabs.addTab(HOME) } }
     Entry("Neuer privater Tab", icon = R.drawable.ic_visibility_off) { run { c.tabs.addTab(HOME, private = true) } }
+    if (tab != null) Entry(if (group != null) "Tab in andere Gruppe verschieben" else "Tab zu einer Gruppe hinzufügen", icon = R.drawable.ic_folder) { run { nav.grouping = setOf(tab.id) } }
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     Entry("Lesezeichen", icon = R.drawable.ic_bookmarks) { nav.open(Screen.Bookmarks) }
     Entry("Verlauf", icon = R.drawable.ic_history) { nav.open(Screen.History) }

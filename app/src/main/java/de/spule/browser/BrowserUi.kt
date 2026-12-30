@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import kotlinx.coroutines.launch
+import mozilla.components.browser.state.selector.findTab
 import mozilla.components.browser.state.selector.selectedTab
 import mozilla.components.browser.state.state.TabSessionState
 import mozilla.components.concept.storage.FrecencyThresholdOption
@@ -63,10 +64,18 @@ class Navigation {
     var fullscreen by mutableStateOf(false)
     var privateUnlocked by mutableStateOf(false)
     var privateTray by mutableStateOf(false)
+    /** Geöffnete Gruppe in der Tab-Übersicht */
+    var trayGroup by mutableStateOf<String?>(null)
+    /** Markierte Tabs in der Übersicht, null heißt: es wird nicht markiert */
+    var marked by mutableStateOf<Set<String>?>(null)
+    /** Suchtext in der Übersicht */
+    var trayQuery by mutableStateOf("")
+    /** Tabs, für die gerade eine Gruppe gewählt wird */
+    var grouping by mutableStateOf<Set<String>?>(null)
 
     fun open(screen: Screen) { sheet = null; stack.add(screen) }
     fun back() { stack.removeLastOrNull() }
-    fun home() { stack.clear(); sheet = null; searching = false }
+    fun home() { stack.clear(); marked = null; sheet = null; searching = false }
 }
 
 val TabSessionState.isHome get() = content.url == HOME && parentId == null
@@ -123,6 +132,7 @@ fun BrowserUi(a: MainActivity) {
                 null -> {}
             }
             ExtensionPopup(a)
+            nav.grouping?.let { GroupPicker(a, it) }
         }
     }
 }
@@ -190,6 +200,7 @@ private fun ShieldButton(tab: TabSessionState, disabled: Boolean, onClick: () ->
 private fun BottomBar(a: MainActivity, tab: TabSessionState?) {
     val c = a.components
     val private = tab?.content?.private == true
+    val group = c.groups.of(tab?.id)
     val count = c.store.observe(private) { s -> s.tabs.count { it.content.private == private } }
     Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).height(54.dp), Arrangement.SpaceAround, Alignment.CenterVertically) {
         if (tab == null || tab.isHome || !tab.content.canGoBack) IconBtn(R.drawable.ic_home, "Startseite") { if (tab?.isHome == false) c.sessions.loadUrl(HOME) }
@@ -198,17 +209,20 @@ private fun BottomBar(a: MainActivity, tab: TabSessionState?) {
         else IconBtn(R.drawable.ic_bookmarks, "Lesezeichen") { a.nav.open(Screen.Bookmarks) }
         Box(
             Modifier.size(width = 58.dp, height = 38.dp).clip(RoundedCornerShape(19.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                .combinedClickable(onLongClick = { c.tabs.addTab(HOME, private = !private) }) { if (tab?.isHome == true) a.nav.searching = true else c.tabs.addTab(HOME, private = private) },
+                .combinedClickable(onLongClick = { c.tabs.addTab(HOME, private = !private) }) { if (tab?.isHome == true) a.nav.searching = true else c.newTab(private, group) },
             Alignment.Center,
         ) { if (tab?.isHome == true) Sym(R.drawable.ic_search, "Suchen") else Sym(R.drawable.ic_add, "Neuer Tab") }
         Box(
             Modifier.size(48.dp).clip(CircleShape).combinedClickable(onLongClick = { tab?.let { closeTab(c, it) } }) {
                 if (tab?.isHome == false) a.thumbnails.requestScreenshot("tray")
                 a.nav.privateTray = private
+                a.nav.trayGroup = group?.id
+                a.nav.marked = null
+                a.nav.trayQuery = ""
                 a.nav.open(Screen.Tabs)
-            }.semantics(true) { contentDescription = "$count Tabs" }, Alignment.Center,
+            }.semantics(true) { contentDescription = "$count Tabs" + (group?.let { ", Gruppe ${it.name}" } ?: "") }, Alignment.Center,
         ) {
-            Box(Modifier.size(23.dp).border(2.dp, LocalContentColor.current, RoundedCornerShape(6.dp)), Alignment.Center) {
+            Box(Modifier.size(23.dp).border(2.dp, group?.let { groupColor(it.color) } ?: LocalContentColor.current, RoundedCornerShape(6.dp)), Alignment.Center) {
                 Text(if (count > 99) "∞" else "$count", fontSize = 11.sp, fontWeight = FontWeight.Bold, lineHeight = 11.sp)
             }
         }
@@ -218,6 +232,10 @@ private fun BottomBar(a: MainActivity, tab: TabSessionState?) {
 
 fun closeTab(c: Components, tab: TabSessionState) {
     val last = c.store.state.tabs.none { it.id != tab.id && it.content.private == tab.content.private }
+    // Beim Thema bleiben: Nach dem Schließen folgt ein Tab derselben Gruppe
+    val parent = tab.parentId?.let { c.store.state.findTab(it) }
+    if (tab.id == c.store.state.selectedTabId && (parent == null || c.groups.of(parent.id) != c.groups.of(tab.id)))
+        c.groups.neighbour(c.store.state.tabs.filter { it.content.private == tab.content.private }.map { it.id }, tab.id)?.let { c.tabs.selectTab(it) }
     c.tabs.removeTab(tab.id, selectParentIfExists = true)
     if (last && c.store.state.tabs.none { !it.content.private }) c.tabs.addTab(HOME)
 }

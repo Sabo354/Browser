@@ -10,12 +10,14 @@ Code in `app/src/main/java/de/spule/browser/`:
 
 - `Components.kt`: verbindet Engine, Tabs, Verlauf, Passwörter und Erweiterungen, legt alte Tabs schlafen. `Settings.kt`: alle Einstellungen.
 - `MainActivity.kt`: Dialoge, Berechtigungen, Vollbild, Pop-up-Fenster. `PlayerView.kt` und `PlayerBridge.kt`: Videoplayer und Verbindung zur Seite.
+- `TabGroups.kt` (merkt sich, welcher Tab zu welcher Gruppe gehört) und `GroupUi.kt` (Dialoge): Tab-Gruppen.
 - `BrowserUi.kt` (Leisten, Startseite), `TabTray.kt`, `SearchPage.kt`, `Sheets.kt` (Menü, Schutz, Übersetzen), `Library.kt` (Lesezeichen, Verlauf, Downloads), `AddonsPage.kt`, `SettingsPage.kt`: Oberfläche in Compose.
 - `app/src/main/assets/player/`: mitgelieferte Erweiterung. Findet Videos auf Seiten, zeigt den Knopf darauf und führt Befehle aus.
 
 Das Video bleibt in der Firefox-Engine. Deshalb gehen auch Streams ohne direkte Datei-Adresse (MSE).
 
 Bauen: `./gradlew :app:assembleRelease` (Android SDK 37.2, JDK 17+). Emulator: `-Pabi=x86_64`.
+Test der Tab-Gruppen: `./gradlew :app:testDebugUnitTest`.
 Player-Test in Firefox: `python3 test/run.py FIREFOX GECKODRIVER BILDORDNER` (braucht `selenium`).
 
 ## Neue Version veröffentlichen

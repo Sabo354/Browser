@@ -40,11 +40,11 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install -q selenium==4.55.0
           "$RUNNER_TEMP/venv/bin/python" test/run.py "$(readlink -f "$(which firefox)")" "$(which geckodriver)" "$RUNNER_TEMP/bilder"
-      - name: APK bauen
+      - name: Tab-Gruppen testen und APK bauen
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;36.0.0" > /dev/null || true
-          ./gradlew --console=plain :app:assembleRelease
+          ./gradlew --console=plain :app:testDebugUnitTest :app:assembleRelease
       - uses: actions/upload-artifact@v7
         with:
           name: unsigniert
