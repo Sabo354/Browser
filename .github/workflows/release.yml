@@ -1,0 +1,87 @@
+name: Release
+
+# Neue Versionsnummer auf main: testen, bauen, signieren, veröffentlichen.
+# Ohne neue Versionsnummer endet der Lauf nach dem ersten Schritt.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency: release
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      name: ${{ steps.v.outputs.name }}
+      new: ${{ steps.v.outputs.new }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: v
+        run: scripts/version.sh | tee -a "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    if: needs.version.outputs.new == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Player in Firefox testen
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q selenium==4.55.0
+          "$RUNNER_TEMP/venv/bin/python" test/run.py "$(readlink -f "$(which firefox)")" "$(which geckodriver)" "$RUNNER_TEMP/bilder"
+      - name: APK bauen
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;36.0.0" > /dev/null || true
+          ./gradlew --console=plain :app:assembleRelease
+      - uses: actions/upload-artifact@v7
+        with:
+          name: unsigniert
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          retention-days: 3
+          if-no-files-found: error
+
+  # Eigener Job, damit Tests und Build den Schlüssel nie zu sehen bekommen
+  release:
+    needs: [version, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      NAME: ${{ needs.version.outputs.name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: unsigniert
+          path: unsigniert
+      - name: Signieren
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::error::Die Secrets KEYSTORE_BASE64 und KEYSTORE_PASSWORD fehlen (Settings > Secrets and variables > Actions)."; exit 1
+          fi
+          export JAVA_HOME="$JAVA_HOME_21_X64" KEYSTORE_FILE="$RUNNER_TEMP/key.p12"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          trap 'rm -f "$KEYSTORE_FILE"' EXIT
+          (umask 077; printf %s "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$KEYSTORE_FILE")
+          scripts/sign.sh unsigniert/app-release-unsigned.apk "Spule-$NAME.apk"
+      - name: Veröffentlichen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v$NAME" "Spule-$NAME.apk" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Spule $NAME" --generate-notes

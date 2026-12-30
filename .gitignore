@@ -4,3 +4,7 @@ local.properties
 *.apk
 *.keystore
 .idea/
+*.p12
+*.jks
+*.pem
+*.idsig

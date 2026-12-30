@@ -7,17 +7,14 @@ val geckoVersion = "162.0.20261218144139"
 android {
     namespace = "de.spule.browser"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
+    // Release-APKs sind unsigniert, scripts/sign.sh signiert sie mit dem privaten Schlüssel
     defaultConfig {
         applicationId = "de.spule.browser"
-        minSdk = 26
+        minSdk = 28 // Erst ab Android 9 gibt es den Schlüsselwechsel (Signatur v3)
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2"
+        versionCode = 3
+        versionName = "0.3"
         ndk { abiFilters += (findProperty("abi") as String? ?: "arm64-v8a") }
-    }
-    buildTypes {
-        // Eigener Schlüssel für die private Verteilung. Für den Play Store einen echten anlegen.
-        release { signingConfig = signingConfigs.getByName("debug") }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
