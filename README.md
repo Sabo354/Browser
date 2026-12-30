@@ -1,6 +1,6 @@
 # Browser (Arbeitstitel „Spule“)
 
-**Download:** [Spule-0.1.apk](https://github.com/Sabo354/Browser/raw/download/Spule-0.1.apk) (Android 8 oder neuer, 64-Bit-ARM). Die APKs liegen im Branch `download`.
+**Download:** [Spule-0.2.apk](https://github.com/Sabo354/Browser/raw/download/Spule-0.2.apk) (Android 8 oder neuer, 64-Bit-ARM). Die APKs liegen im Branch `download`.
 Android-Browser auf Basis von GeckoView (Firefox) mit eigenem Videoplayer nach dem Vorbild des Videoassistenten von Samsung Internet.
 
 - `app/src/main/assets/player/`: mitgelieferte Erweiterung. Findet Videos auf Seiten, zeigt den Knopf darauf und führt Befehle aus.

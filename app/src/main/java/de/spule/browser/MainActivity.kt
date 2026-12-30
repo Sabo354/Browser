@@ -345,16 +345,24 @@ class MainActivity : ComponentActivity(), Tab.Host, PlayerView.Host {
         pageFullscreen = on
         ui.bar.isVisible = !on
         ui.progress.visibility = if (on) View.GONE else View.INVISIBLE
-        WindowCompat.getInsetsController(window, window.decorView).apply {
-            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            if (on) hide(WindowInsetsCompat.Type.systemBars()) else show(WindowInsetsCompat.Type.systemBars())
-        }
+        applySystemBars()
         ui.root.setBackgroundColor(if (on) 0xFF000000.toInt() else getColor(R.color.bar))
         ViewCompat.requestApplyInsets(ui.root)
         if (!on) {
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             current?.let(::changed)
         }
+    }
+
+    private fun applySystemBars() = WindowCompat.getInsetsController(window, window.decorView).run {
+        systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (pageFullscreen) hide(WindowInsetsCompat.Type.systemBars()) else show(WindowInsetsCompat.Type.systemBars())
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // Android blendet die Leisten nach Pop-up-Fenster und Dialogen wieder ein
+        if (hasFocus && pageFullscreen) applySystemBars()
     }
 
     override fun playerMessage(tab: Tab, port: WebExtension.Port, message: JSONObject) {
