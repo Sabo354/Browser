@@ -1,0 +1,18 @@
+<resources>
+    <style name="Theme.Spule" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/accent</item>
+        <item name="android:windowBackground">@color/bar</item>
+        <item name="android:windowLayoutInDisplayCutoutMode" tools:targetApi="27" xmlns:tools="http://schemas.android.com/tools">shortEdges</item>
+    </style>
+    <style name="PlayerButton">
+        <item name="android:layout_width">48dp</item>
+        <item name="android:layout_height">48dp</item>
+        <item name="android:padding">12dp</item>
+        <item name="android:scaleType">fitCenter</item>
+        <item name="android:background">?attr/selectableItemBackgroundBorderless</item>
+        <item name="android:tint">#FFFFFF</item>
+    </style>
+    <style name="BarButton" parent="PlayerButton">
+        <item name="android:tint">@color/ink</item>
+    </style>
+</resources>

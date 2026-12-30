@@ -1,0 +1,16 @@
+<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width"><title>Testseite</title>
+<style>body{margin:0;font:16px sans-serif}.p{position:relative;width:380px;height:214px;margin:8px;transform:translateZ(0);filter:brightness(1)}
+.p video{width:380px;height:214px;position:absolute;left:0}.c{position:absolute;bottom:0;left:0;right:0;background:#c00;color:#fff;visibility:visible;z-index:9}</style>
+<video id=plain src=v.webm controls width=380 height=214></video>
+<div class=p id=custom><div style="transform:scale(.9)"><video id=cv src=v.webm></video></div><div class=c><button id=fs>FS</button> SEITEN-BEDIENUNG</div></div>
+<shadow-player id=sh></shadow-player>
+<iframe id=fr src=frame.html allowfullscreen width=380 height=230></iframe>
+<video id=mse width=380 height=214></video>
+<iframe id=nofs src=frame.html width=380 height=230 allow="fullscreen 'none'"></iframe>
+<script>
+fs.onclick=()=>{custom.requestFullscreen();cv.play()};
+customElements.define('shadow-player',class extends HTMLElement{connectedCallback(){const r=this.attachShadow({mode:'closed'});
+r.innerHTML='<div style="position:relative;width:380px;height:214px"><video src=v.webm width=380 height=214></video><button style="position:absolute;bottom:0;visibility:visible">SHADOW-UI</button></div>';this.v=r.querySelector('video');this.r=r;
+r.querySelector('button').onclick=()=>{this.requestFullscreen();this.v.play()}}});
+(async()=>{const ms=new MediaSource();mse.src=URL.createObjectURL(ms);await new Promise(r=>ms.onsourceopen=r);const b=ms.addSourceBuffer('video/webm; codecs="vp9,opus"');b.appendBuffer(await(await fetch('v.webm')).arrayBuffer())})();
+</script>

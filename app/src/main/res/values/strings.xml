@@ -1,0 +1,24 @@
+<resources>
+    <string name="app_name">Spule</string>
+    <string name="address_hint">Suchen oder Adresse eingeben</string>
+    <string name="back">Zurück</string>
+    <string name="forward">Vorwärts</string>
+    <string name="reload">Neu laden</string>
+    <string name="tabs">Tabs</string>
+    <string name="menu">Menü</string>
+    <string name="play">Abspielen</string>
+    <string name="pause">Pause</string>
+    <string name="rewind">10 Sekunden zurück</string>
+    <string name="skip">10 Sekunden vor</string>
+    <string name="lock">Bedienung sperren</string>
+    <string name="unlock">Bedienung entsperren</string>
+    <string name="popup">Pop-up-Fenster</string>
+    <string name="rotate">Drehen</string>
+    <string name="speed">Geschwindigkeit</string>
+    <string name="fit">Bildformat</string>
+    <string name="captions">Untertitel</string>
+    <string name="mute">Ton an oder aus</string>
+    <string name="original">Player der Seite verwenden</string>
+    <string name="close_player">Player schließen</string>
+    <string name="seek">Position</string>
+</resources>

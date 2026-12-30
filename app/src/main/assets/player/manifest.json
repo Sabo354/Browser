@@ -1,0 +1,18 @@
+{
+  "manifest_version": 2,
+  "name": "Spule Player",
+  "version": "1.0",
+  "description": "Findet Videos und verbindet sie mit dem Player der App.",
+  "browser_specific_settings": { "gecko": { "id": "player@spule.app" } },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "match_about_blank": true,
+      "all_frames": true,
+      "run_at": "document_start",
+      "css": ["player.css"],
+      "js": ["player.js"]
+    }
+  ],
+  "permissions": ["nativeMessaging", "nativeMessagingFromContent", "geckoViewAddons", "<all_urls>"]
+}

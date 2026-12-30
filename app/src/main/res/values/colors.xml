@@ -1,0 +1,8 @@
+<resources>
+    <color name="accent">#D9482B</color>
+    <color name="bar">#FBF7F4</color>
+    <color name="field">#EFE7E1</color>
+    <color name="ink">#231A17</color>
+    <color name="ink_soft">#75655E</color>
+    <color name="player_accent">#FF7A5C</color>
+</resources>

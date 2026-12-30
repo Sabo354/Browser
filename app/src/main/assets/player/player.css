@@ -1,0 +1,22 @@
+/* Greift nur, solange der Player der App aktiv ist. */
+[data-spule-fs] *, [data-spule-fs]::before, [data-spule-fs]::after,
+[data-spule-fs] *::before, [data-spule-fs] *::after { visibility: hidden !important; }
+[data-spule-fs] { background: #000 !important; }
+[data-spule-anc] {
+  transform: none !important; translate: none !important; scale: none !important; rotate: none !important;
+  filter: none !important; backdrop-filter: none !important; perspective: none !important;
+  will-change: auto !important; contain: none !important; container-type: normal !important;
+  clip-path: none !important; mask: none !important; opacity: 1 !important;
+}
+video[data-spule-video][data-spule-video][data-spule-video] {
+  visibility: visible !important; display: block !important; opacity: 1 !important;
+  position: fixed !important; inset: 0 !important; margin: 0 !important; padding: 0 !important;
+  width: 100vw !important; height: 100vh !important;
+  min-width: 0 !important; min-height: 0 !important; max-width: none !important; max-height: none !important;
+  transform: none !important; translate: none !important; scale: none !important; rotate: none !important;
+  clip-path: none !important; filter: none !important; background: #000 !important;
+  object-position: center !important; z-index: 2147483647 !important;
+}
+video[data-spule-video="contain"][data-spule-video][data-spule-video] { object-fit: contain !important; }
+video[data-spule-video="cover"][data-spule-video][data-spule-video] { object-fit: cover !important; }
+video[data-spule-video="fill"][data-spule-video][data-spule-video] { object-fit: fill !important; }
