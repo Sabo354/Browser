@@ -160,7 +160,7 @@ fun TabTray(a: MainActivity) {
             val whole = list.size == here.size && members.keys.any { it != null }
             Confirm(
                 if (list.size == 1) "Tab schließen?" else "${list.size} Tabs schließen?",
-                (if (whole) "Das schließt auch alle Gruppen. " else "") + if (private) "Private Tabs lassen sich nicht wiederherstellen." else "Du kannst sie direkt danach über das Menü wieder öffnen.",
+                (if (whole) "Das schließt auch alle Gruppen. " else "") + if (private) "Private Tabs lassen sich nicht wiederherstellen." else "Du kannst sie 10 Minuten lang über das Menü wieder öffnen.",
                 "Schließen", { closing = null },
             ) {
                 nav.marked = null

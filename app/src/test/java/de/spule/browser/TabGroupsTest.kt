@@ -1,9 +1,12 @@
 package de.spule.browser
 
 import mozilla.components.browser.state.action.TabListAction
+import mozilla.components.browser.state.action.UndoAction
 import mozilla.components.browser.state.state.BrowserState
+import mozilla.components.browser.state.state.TabSessionState
 import mozilla.components.browser.state.state.createTab
 import mozilla.components.browser.state.store.BrowserStore
+import mozilla.components.browser.state.state.recover.toRecoverableTab
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -65,6 +68,17 @@ class TabGroupsTest {
         assertEquals(a, g.of("3"))
         assertNull(g.of("4"))
         assertNull(g.of("5"))
+    }
+
+    @Test fun `nur normale Tabs lassen sich zurückholen`() {
+        val store = BrowserStore(BrowserState(), listOf(NoPrivateUndo))
+        fun closed(vararg tabs: TabSessionState) = store.dispatch(UndoAction.AddRecoverableTabs("t", tabs.map { it.toRecoverableTab() }, null))
+        val normal = createTab("https://a.example", id = "1")
+        val private = createTab("https://b.example", id = "2", private = true)
+        closed(private)
+        assertTrue(store.state.undoHistory.tabs.isEmpty())
+        closed(normal, private)
+        assertEquals(listOf("1"), store.state.undoHistory.tabs.map { it.state.id })
     }
 
     @Test fun `kaputte Daten verhindern den Start nicht`() {

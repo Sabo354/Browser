@@ -15,6 +15,8 @@ import mozilla.components.browser.icons.BrowserIcons
 import mozilla.components.browser.session.storage.SessionStorage
 import mozilla.components.browser.state.action.EngineAction
 import mozilla.components.browser.state.action.SystemAction
+import mozilla.components.browser.state.action.BrowserAction
+import mozilla.components.browser.state.action.UndoAction
 import mozilla.components.browser.state.engine.EngineMiddleware
 import mozilla.components.browser.state.engine.middleware.SessionPrioritizationMiddleware
 import mozilla.components.browser.state.engine.middleware.TranslationsMiddleware
@@ -53,6 +55,8 @@ import mozilla.components.feature.session.middleware.undo.UndoMiddleware
 import mozilla.components.feature.sitepermissions.OnDiskSitePermissionsStorage
 import mozilla.components.feature.tabs.TabsUseCases
 import mozilla.components.feature.webcompat.WebCompatFeature
+import mozilla.components.lib.state.Middleware
+import mozilla.components.lib.state.Store
 import mozilla.components.lib.dataprotect.SecureAbove22Preferences
 import mozilla.components.service.sync.autofill.AutofillCreditCardsAddressesStorage
 import mozilla.components.service.sync.autofill.GeckoCreditCardsAddressesStorageDelegate
@@ -155,7 +159,8 @@ class Components(private val context: Application) {
                 DownloadMiddleware(context, DownloadService::class.java, { false }, downloadFiles),
                 ReaderViewMiddleware(),
                 ThumbnailsMiddleware(thumbnails),
-                UndoMiddleware(),
+                UndoMiddleware(TimeUnit.MINUTES.toMillis(10)), // sonst ist eine ganze Gruppe nach 5 Sekunden weg
+                NoPrivateUndo,
                 LastAccessMiddleware(),
                 LastMediaAccessMiddleware(),
                 SessionPrioritizationMiddleware(),
@@ -184,6 +189,13 @@ class Components(private val context: Application) {
     fun newTab(private: Boolean, group: TabGroup? = null) {
         val id = tabs.addTab(HOME, private = private)
         if (group != null && group.private == private) groups.assign(listOf(id), group.id)
+    }
+
+    /** Schließt alle Tabs endgültig, auch die gerade geschlossenen. */
+    fun forgetTabs() {
+        tabs.removeAllTabs(false)
+        groups.clear()
+        store.dispatch(UndoAction.ClearRecoverableTabs(store.state.undoHistory.tag))
     }
 
     fun start() {
@@ -275,6 +287,15 @@ class Components(private val context: Application) {
             loginAutofillEnabled = s.autofillPasswords
         }
         player.configure(s.playerButton, s.backgroundPlayback)
+    }
+}
+
+/** Geschlossene private Tabs lassen sich nicht zurückholen. */
+object NoPrivateUndo : Middleware<BrowserState, BrowserAction> {
+    override fun invoke(store: Store<BrowserState, BrowserAction>, next: (BrowserAction) -> Unit, action: BrowserAction) {
+        if (action !is UndoAction.AddRecoverableTabs) return next(action)
+        val tabs = action.tabs.filter { !it.state.private }
+        if (tabs.isNotEmpty()) next(action.copy(tabs = tabs))
     }
 }
 

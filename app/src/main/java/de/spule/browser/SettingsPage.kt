@@ -415,7 +415,7 @@ private fun ClearPage(a: MainActivity) {
             if (on[2]) c.engine.clearData(data.select(data.COOKIES, data.DOM_STORAGES, data.AUTH_SESSIONS))
             if (on[3]) { c.engine.clearData(data.allCaches()); c.icons.clear() }
             if (on[5]) c.downloads.removeAllDownloads()
-            if (on[0]) { c.tabs.removeAllTabs(false); c.groups.clear(); c.tabs.addTab(HOME); a.nav.home() }
+            if (on[0]) { c.forgetTabs(); c.tabs.addTab(HOME); a.nav.home() }
             a.toast("Daten gelöscht")
         }
     }
