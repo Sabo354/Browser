@@ -3,10 +3,8 @@ package de.spule.browser
 import android.app.PendingIntent
 import android.app.PictureInPictureParams
 import android.app.RemoteAction
+import android.app.SearchManager
 import android.content.BroadcastReceiver
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -17,341 +15,314 @@ import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.Environment
-import android.provider.MediaStore
-import android.util.Patterns
 import android.util.Rational
-import android.view.View
-import android.view.inputmethod.EditorInfo
-import android.view.inputmethod.InputMethodManager
-import android.webkit.URLUtil
-import android.widget.PopupMenu
+import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.Toast
-import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
+import androidx.appcompat.app.AppCompatActivity
+import androidx.biometric.BiometricManager.Authenticators
+import androidx.biometric.BiometricPrompt
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
-import androidx.core.view.ViewCompat
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.graphics.drawable.IconCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.core.view.isInvisible
 import androidx.core.view.isVisible
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import androidx.lifecycle.lifecycleScope
 import de.spule.browser.databinding.ActivityMainBinding
-import org.json.JSONArray
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import mozilla.components.browser.engine.gecko.GeckoEngineView
+import mozilla.components.browser.icons.IconRequest
+import mozilla.components.browser.state.action.WebExtensionAction
+import mozilla.components.browser.state.selector.findTab
+import mozilla.components.browser.state.selector.selectedTab
+import mozilla.components.browser.state.state.SessionState
+import mozilla.components.browser.state.state.TabSessionState
+import mozilla.components.browser.state.state.extension.WebExtensionPromptRequest
+import mozilla.components.browser.thumbnails.BrowserThumbnails
+import mozilla.components.concept.engine.Engine
+import mozilla.components.concept.engine.EngineSession
+import mozilla.components.concept.engine.webextension.PermissionPromptResponse
+import mozilla.components.concept.engine.webextension.Port
+import mozilla.components.concept.engine.webextension.WebExtensionInstallException
+import mozilla.components.feature.addons.Addon
+import mozilla.components.feature.addons.ui.AddonFilePicker
+import mozilla.components.feature.addons.ui.AddonInstallationDialogFragment
+import mozilla.components.feature.addons.ui.PermissionsDialogFragment
+import mozilla.components.feature.addons.ui.PermissionsDialogMode
+import mozilla.components.feature.app.links.AppLinksFeature
+import mozilla.components.feature.contextmenu.ContextMenuCandidate
+import mozilla.components.feature.contextmenu.ContextMenuFeature
+import mozilla.components.feature.downloads.DownloadsFeature
+import mozilla.components.feature.prompts.PromptFeature
+import mozilla.components.feature.readerview.ReaderViewFeature
+import mozilla.components.feature.session.SessionFeature
+import mozilla.components.feature.session.SwipeRefreshFeature
+import mozilla.components.feature.sitepermissions.SitePermissionsFeature
+import mozilla.components.feature.tabs.WindowFeature
+import mozilla.components.feature.webauthn.WebAuthnFeature
+import mozilla.components.feature.prompts.login.LoginDelegate
+import mozilla.components.service.sync.logins.DefaultLoginValidationDelegate
+import mozilla.components.support.base.feature.LifecycleAwareFeature
+import mozilla.components.support.base.feature.PermissionsFeature
+import mozilla.components.ui.widgets.VerticalSwipeRefreshLayout
 import org.json.JSONObject
-import org.mozilla.geckoview.WebExtension
-import org.mozilla.geckoview.WebResponse
-import java.io.File
-import java.net.URLEncoder
 
-class MainActivity : ComponentActivity(), Tab.Host, PlayerView.Host {
+class MainActivity : AppCompatActivity(), PlayerView.Host, PlayerBridge.Listener {
     private lateinit var ui: ActivityMainBinding
-    override lateinit var prompts: Prompts
-    private val tabs = mutableListOf<Tab>()
-    private var current: Tab? = null
+    private val c by lazy { components }
+    val engineView by lazy { GeckoEngineView(this) }
+    val page by lazy {
+        VerticalSwipeRefreshLayout(this, null).apply {
+            addView(engineView, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        }
+    }
+    val nav = Navigation()
+
+    private lateinit var sessionFeature: SessionFeature
+    private lateinit var promptFeature: PromptFeature
+    private lateinit var permissionFeature: SitePermissionsFeature
+    private lateinit var webAuthn: WebAuthnFeature
+    lateinit var reader: ReaderViewFeature
+    lateinit var thumbnails: BrowserThumbnails
+    val addonFiles by lazy { AddonFilePicker(this, c.addons) }
+    private val permissionOwners = mutableListOf<PermissionsFeature>()
+
     private var pageFullscreen = false
-    private var playerPort: WebExtension.Port? = null
+    private var playerPort: Port? = null
+    private var playerFrame: String? = null
     private var inPopup = false
-    private val prefs by lazy { getSharedPreferences("browser", MODE_PRIVATE) }
+    val logins = LoginSuggestions()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
-        super.onCreate(savedInstanceState)
+        super.onCreate(null) // Dialoge der Seiten entstehen neu, alte Fragmente nicht wiederherstellen
         ui = ActivityMainBinding.inflate(layoutInflater)
         setContentView(ui.root)
-        prompts = Prompts(this)
-        Engine.get(this)
+        engineView.setActivityContext(this)
         ui.player.host = this
+        c.player.listener = this
         ContextCompat.registerReceiver(this, popupActions, IntentFilter(ACTION_POPUP), ContextCompat.RECEIVER_NOT_EXPORTED)
-
-        ViewCompat.setOnApplyWindowInsetsListener(ui.root) { _, insets ->
-            val i = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
-            if (pageFullscreen) ui.browser.setPadding(0, 0, 0, 0) else ui.browser.setPadding(i.left, i.top, i.right, i.bottom)
-            WindowInsetsCompat.CONSUMED
-        }
-        setUpBar()
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() = goBack()
         })
-
-        restoreTabs()
+        addonFiles.registerForResults(this)
+        setUpFeatures()
+        ui.chrome.setContent { BrowserUi(this) }
+        observe()
         if (savedInstanceState == null) openFrom(intent)
-        if (tabs.isEmpty()) openTab(HOME, private = false, load = true)
-        else if (current == null) select(tabs[prefs.getInt("current", 0).coerceIn(tabs.indices)])
     }
 
+    // ---- Bausteine von Mozilla ----
+    private fun setUpFeatures() {
+        fun <T : LifecycleAwareFeature> use(feature: T) = feature.also {
+            lifecycle.addObserver(it)
+            if (it is PermissionsFeature) permissionOwners += it
+        }
+        val ask = { permissions: Array<String> -> ActivityCompat.requestPermissions(this, permissions, REQUEST_PERMISSIONS) }
+        val s = c.settings
+        sessionFeature = use(SessionFeature(c.store, c.sessions.goBack, c.sessions.goForward, engineView))
+        use(WindowFeature(c.store, c.tabs))
+        use(SwipeRefreshFeature(c.store, c.sessions.reload, page))
+        thumbnails = use(BrowserThumbnails(this, engineView, c.store))
+        promptFeature = use(PromptFeature(
+            activity = this, store = c.store, fragmentManager = supportFragmentManager, tabsUseCases = c.tabs,
+            loginValidationDelegate = DefaultLoginValidationDelegate(lazy { c.logins }),
+            isSaveLoginEnabled = { s.savePasswords && c.store.state.selectedTab?.content?.private == false },
+            isLoginAutofillEnabled = { s.autofillPasswords },
+            loginDelegate = object : LoginDelegate {
+                override val loginPickerView = logins
+                override val onManageLogins = { nav.open(Screen.Config("logins")) }
+            },
+            hideUpdateFragmentAfterSavingGeneratedPassword = { _, _ -> false },
+            isSuggestEmailMaskEnabled = { false }, isEmailMaskFeatureEnabled = { false },
+            fileUploadsDirCleaner = c.uploads, onNeedToRequestPermissions = ask,
+        ))
+        use(DownloadsFeature(
+            applicationContext, c.store, c.downloads, onNeedToRequestPermissions = ask, downloadFileUtils = c.downloadFiles,
+            fragmentManager = supportFragmentManager,
+            onDownloadStopped = { state, _, status ->
+                toast(if (status == mozilla.components.browser.state.state.content.DownloadState.Status.COMPLETED) "Gespeichert: ${state.fileName}" else "Download fehlgeschlagen: ${state.fileName}")
+            },
+        ))
+        permissionFeature = use(SitePermissionsFeature(
+            context = this, storage = c.permissions, sitePermissionsRules = s.permissionRules(), fragmentManager = supportFragmentManager,
+            onNeedToRequestPermissions = ask, onShouldShowRequestPermissionRationale = { shouldShowRequestPermissionRationale(it) },
+            store = c.store, coroutineScope = lifecycleScope,
+        ))
+        use(ContextMenuFeature(
+            supportFragmentManager, c.store,
+            ContextMenuCandidate.defaultCandidates(this, c.tabs, c.contextMenu, ui.root, downloadsLocation = { android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS).path }),
+            engineView, c.contextMenu,
+        ))
+        use(AppLinksFeature(
+            this, c.store, supportFragmentManager, launchInApp = { s.openInApps != "never" }, useCases = c.appLinks,
+            loadUrlUseCase = c.sessions.loadUrl, shouldPrompt = { s.openInApps == "ask" },
+            failedToLaunchAction = { fallback -> fallback?.let { c.sessions.loadUrl(it) } },
+        ))
+        webAuthn = use(WebAuthnFeature(c.engine, this, { c.sessions.exitFullscreen(it) }, { c.store.state.selectedTabId }))
+        reader = use(ReaderViewFeature(this, c.engine, c.store, ui.reader))
+    }
+
+    private fun observe() {
+        fun <T> on(select: (mozilla.components.browser.state.state.BrowserState) -> T, action: (T) -> Unit) = lifecycleScope.launch {
+            c.store.stateFlow.map(select).distinctUntilChanged().collect { action(it) }
+        }
+        on({ it.selectedTab?.content?.fullScreen == true }) { setPageFullscreen(it); if (!it) closePlayer() }
+        on({ it.selectedTabId }) { closePlayer(); nav.finding = false }
+        on({ it.selectedTab?.content?.private == true }) { updateSecure() }
+        on({ it.webExtensionPromptRequest }) { it?.let(::extensionPrompt) }
+        // Einstellungsseiten von Erweiterungen öffnen sich als normaler Tab
+        on({ s -> s.extensions.values.firstNotNullOfOrNull { e -> e.activeOptionsPage?.let { e.id to it.url } } }) {
+            it?.let { (id, url) -> c.tabs.addTab(url); nav.home(); c.store.dispatch(WebExtensionAction.ClearOptionsPageSession(id)) }
+        }
+    }
+
+    /** Nach Änderungen in den Einstellungen */
+    fun settingsChanged() {
+        permissionFeature.sitePermissionsRules = c.settings.permissionRules()
+        page.isEnabled = c.settings.pullToRefresh
+        updateSecure()
+    }
+
+    private fun updateSecure() {
+        val secure = c.store.state.selectedTab?.content?.private == true && !c.settings.privateScreenshots
+        if (secure) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE) else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
+
+    @Deprecated("Die Bausteine von Mozilla nutzen noch diesen Weg")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        promptFeature.onActivityResult(requestCode, data, resultCode) || webAuthn.onActivityResult(requestCode, data, resultCode)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_PERMISSIONS) permissionOwners.forEach { it.onPermissionsResult(permissions, grantResults) }
+    }
+
+    // ---- Erweiterungen installieren ----
+    private fun extensionPrompt(request: WebExtensionPromptRequest) {
+        fun done() = c.store.dispatch(WebExtensionAction.ConsumePromptRequestWebExtensionAction)
+        when (request) {
+            is WebExtensionPromptRequest.AfterInstallation.Permissions.Required -> PermissionsDialogFragment.newInstance(
+                addon = Addon.newFromWebExtension(request.extension, c.addons.toInstalledState(request.extension)),
+                permissions = request.permissions, origins = request.origins, dataCollectionPermissions = request.dataCollectionPermissions,
+                onPositiveButtonClicked = { _, private, data -> request.onConfirm(PermissionPromptResponse(true, private, data)); done() },
+                onNegativeButtonClicked = { request.onConfirm(PermissionPromptResponse(false)); done() },
+            ).show(supportFragmentManager, "ext")
+            is WebExtensionPromptRequest.AfterInstallation.Permissions.Optional -> PermissionsDialogFragment.newInstance(
+                addon = Addon.newFromWebExtension(request.extension, c.addons.toInstalledState(request.extension)),
+                permissions = request.permissions, origins = request.origins, dataCollectionPermissions = request.dataCollectionPermissions,
+                mode = PermissionsDialogMode.OPTIONAL,
+                onPositiveButtonClicked = { _, _, _ -> request.onConfirm(true); done() },
+                onNegativeButtonClicked = { request.onConfirm(false); done() },
+            ).show(supportFragmentManager, "ext")
+            is WebExtensionPromptRequest.AfterInstallation.PostInstallation -> AddonInstallationDialogFragment.newInstance(
+                addon = Addon.newFromWebExtension(request.extension, c.addons.toInstalledState(request.extension)),
+                onDismissed = { done() }, onConfirmButtonClicked = { done() },
+            ).show(supportFragmentManager, "ext")
+            is WebExtensionPromptRequest.BeforeInstallation.InstallationFailed -> {
+                when (request.exception) {
+                    is WebExtensionInstallException.UserCancelled -> {}
+                    is WebExtensionInstallException.NetworkFailure -> toast("Erweiterung nicht geladen. Prüfe deine Verbindung.")
+                    is WebExtensionInstallException.Incompatible -> toast("Diese Erweiterung passt nicht zu dieser Version.")
+                    is WebExtensionInstallException.NotSigned -> toast("Diese Erweiterung ist nicht von Mozilla signiert.")
+                    is WebExtensionInstallException.Blocklisted -> toast("Mozilla hat diese Erweiterung gesperrt.")
+                    else -> toast("Erweiterung konnte nicht installiert werden.")
+                }
+                done()
+            }
+            else -> {}
+        }
+    }
+
+    // ---- Öffnen aus anderen Apps ----
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         openFrom(intent)
     }
 
     private fun openFrom(intent: Intent?) {
-        val url = intent?.takeIf { it.action == Intent.ACTION_VIEW }?.dataString ?: return
-        if (url.startsWith("http://", true) || url.startsWith("https://", true)) openTab(url, private = false, load = true)
+        val text = when (intent?.action) {
+            Intent.ACTION_VIEW -> intent.dataString?.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
+            Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)?.let { t -> Regex("https?://\\S+").find(t)?.value ?: t }
+            Intent.ACTION_WEB_SEARCH -> intent.getStringExtra(SearchManager.QUERY)
+            else -> null
+        }?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        val private = c.settings.externalLinksPrivate
+        nav.home()
+        c.tabs.addTab(toUrl(text, c.settings.engine(private)), private = private, source = SessionState.Source.External.ActionView(null))
     }
 
-    // ---- Leiste ----
-    private fun setUpBar() {
-        ui.address.setOnEditorActionListener { _, action, event ->
-            if (action == EditorInfo.IME_ACTION_GO || event != null) {
-                val text = ui.address.text.toString().trim()
-                if (text.isNotEmpty()) current?.load(toUrl(text))
-                leaveAddress()
-                true
-            } else false
-        }
-        ui.address.setOnFocusChangeListener { _, focused ->
-            if (focused) ui.address.setText(current?.url?.takeIf { it != HOME }.orEmpty()) else current?.let(::changed)
-        }
-        ui.reload.setOnClickListener { current?.let { if (it.progress < 100) it.session.stop() else it.session.reload() } }
-        ui.back.setOnClickListener { current?.session?.goBack() }
-        ui.forward.setOnClickListener { current?.session?.goForward() }
-        ui.tabs.setOnClickListener { showTabs() }
-        ui.menu.setOnClickListener { showMenu() }
+    // ---- Aktionen für die Oberfläche ----
+    fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
+
+    fun share(url: String, title: String) = startActivity(
+        Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url).putExtra(Intent.EXTRA_SUBJECT, title), null)
+    )
+
+    fun addToHomeScreen(tab: TabSessionState) = lifecycleScope.launch {
+        val icon = runCatching { c.icons.loadIcon(IconRequest(tab.content.url, IconRequest.Size.LAUNCHER)).await().bitmap }.getOrNull()
+        val title = tab.content.title.ifBlank { hostOf(tab.content.url) }
+        val ok = ShortcutManagerCompat.requestPinShortcut(
+            this@MainActivity,
+            ShortcutInfoCompat.Builder(this@MainActivity, tab.content.url).setShortLabel(title.take(24)).setLongLabel(title)
+                .setIcon(icon?.let { IconCompat.createWithBitmap(it) } ?: IconCompat.createWithResource(this@MainActivity, R.mipmap.ic_launcher))
+                .setIntent(Intent(Intent.ACTION_VIEW, Uri.parse(tab.content.url), this@MainActivity, MainActivity::class.java)).build(),
+            null,
+        )
+        if (!ok) toast("Dein Startbildschirm unterstützt das nicht")
     }
 
-    private fun leaveAddress() {
-        ui.address.clearFocus()
-        getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(ui.address.windowToken, 0)
-        ui.gecko.requestFocus()
+    /** Fragt Fingerabdruck, Gesicht oder Gerätesperre ab. */
+    fun authenticate(title: String, onSuccess: () -> Unit) {
+        val locked = getSystemService(android.app.KeyguardManager::class.java).isDeviceSecure
+        if (!locked) { onSuccess(); return }
+        BiometricPrompt(this, ContextCompat.getMainExecutor(this), object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = onSuccess()
+        }).authenticate(
+            BiometricPrompt.PromptInfo.Builder().setTitle(title)
+                .setAllowedAuthenticators(Authenticators.BIOMETRIC_WEAK or Authenticators.DEVICE_CREDENTIAL).build()
+        )
     }
 
-    private fun toUrl(text: String): String = when {
-        text.contains("://") || text.startsWith("about:") -> text
-        !text.contains(' ') && (Patterns.WEB_URL.matcher(text).matches() || text.startsWith("localhost")) -> "https://$text"
-        else -> "https://duckduckgo.com/?q=" + URLEncoder.encode(text, "UTF-8")
-    }
-
-    private fun showMenu() {
-        val tab = current ?: return
-        val saved = bookmarks()
-        val isSaved = saved.any { it.second == tab.url }
-        PopupMenu(this, ui.menu).apply {
-            menu.add(0, 1, 0, "Neuer Tab")
-            menu.add(0, 2, 1, "Neuer privater Tab")
-            menu.add(0, 3, 2, "Lesezeichen")
-            menu.add(0, 4, 3, if (isSaved) "Lesezeichen entfernen" else "Lesezeichen setzen")
-            menu.add(0, 5, 4, "Teilen")
-            menu.add(0, 6, 5, "Desktop-Version").setCheckable(true).isChecked = tab.desktop
-            setOnMenuItemClickListener {
-                when (it.itemId) {
-                    1 -> openTab(HOME, private = false, load = true)
-                    2 -> openTab(HOME, private = true, load = true)
-                    3 -> showBookmarks()
-                    4 -> saveBookmarks(if (isSaved) saved.filter { b -> b.second != tab.url } else saved + (tab.title.ifBlank { tab.url } to tab.url))
-                    5 -> startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, tab.url), null))
-                    6 -> tab.setDesktop(!tab.desktop)
-                }
-                true
-            }
-        }.show()
-    }
-
-    // ---- Lesezeichen ----
-    private fun bookmarks(): List<Pair<String, String>> {
-        val a = JSONArray(prefs.getString("bookmarks", "[]"))
-        return List(a.length()) { a.getJSONObject(it).let { o -> o.getString("title") to o.getString("url") } }
-    }
-    private fun saveBookmarks(list: List<Pair<String, String>>) =
-        prefs.edit().putString("bookmarks", JSONArray(list.map { JSONObject().put("title", it.first).put("url", it.second) }).toString()).apply()
-
-    private fun showBookmarks() {
-        val list = bookmarks()
-        val dialog = MaterialAlertDialogBuilder(this).setTitle("Lesezeichen").setPositiveButton("Schließen", null)
-        if (list.isEmpty()) dialog.setMessage("Noch keine Lesezeichen. Öffne eine Seite und wähle im Menü „Lesezeichen setzen“.")
-        else dialog.setItems(list.map { it.first }.toTypedArray()) { _, i -> current?.load(list[i].second) }
-        dialog.show()
-    }
-
-    // ---- Tabs ----
-    override fun openTab(url: String?, private: Boolean, load: Boolean): Tab {
-        val tab = Tab(private, this)
-        tabs.add(if (current == null) tabs.size else tabs.indexOf(current) + 1, tab)
-        if (load) {
-            tab.pendingUrl = url
-            select(tab)
-        } else selectWhenOpen(tab, 40)
-        return tab
-    }
-
-    /** Von Seiten geöffnete Fenster öffnet Gecko selbst, vorher darf die App sie nicht anfassen. */
-    private fun selectWhenOpen(tab: Tab, tries: Int) {
-        ui.root.postDelayed({
-            if (tab.session.isOpen) select(tab)
-            else if (tries > 0) selectWhenOpen(tab, tries - 1)
-            else { tabs.remove(tab); current?.let(::changed) }
-        }, 50)
-    }
-
-    private fun select(tab: Tab) {
-        if (tab !in tabs) return
-        if (tab !== current) {
-            if (pageFullscreen) current?.session?.exitFullScreen()
-            closePlayer()
-            current?.session?.setActive(false)
-            ui.gecko.releaseSession()
-            current = tab
-        }
-        if (!tab.session.isOpen) tab.session.open(Engine.get(this))
-        if (ui.gecko.session !== tab.session) ui.gecko.setSession(tab.session)
-        tab.session.setActive(true)
-        tab.pendingUrl?.let(tab::load)
-        changed(tab)
-    }
-
-    override fun closeTab(tab: Tab) {
-        val i = tabs.indexOf(tab)
-        if (i < 0) return
-        val wasCurrent = tab === current
-        if (wasCurrent) {
-            closePlayer()
-            setPageFullscreen(false)
-            ui.gecko.releaseSession()
-            current = null
-        }
-        tabs.removeAt(i)
-        tab.session.close()
-        when {
-            tabs.isEmpty() -> openTab(HOME, private = false, load = true)
-            wasCurrent -> select(tabs[i.coerceAtMost(tabs.lastIndex)])
-        }
-        current?.let(::changed)
-    }
-
-    private fun showTabs() {
-        val labels = tabs.map { t ->
-            (if (t === current) "● " else "") + (if (t.private) "Privat: " else "") + t.title.ifBlank { (t.pendingUrl ?: t.url).ifBlank { "Neuer Tab" } }
-        }.toTypedArray()
-        MaterialAlertDialogBuilder(this).setTitle("Tabs")
-            .setItems(labels) { _, i -> tabs.getOrNull(i)?.let(::select) }
-            .setPositiveButton("Neuer Tab") { _, _ -> openTab(HOME, private = false, load = true) }
-            .setNegativeButton("Diesen Tab schließen") { _, _ -> current?.let(::closeTab) }
-            .show()
-    }
-
-    private fun saveTabs() {
-        val keep = tabs.filter { !it.private && (it.pendingUrl ?: it.url).startsWith("http") }
-        prefs.edit()
-            .putString("tabs", JSONArray(keep.map { JSONObject().put("url", it.pendingUrl ?: it.url).put("title", it.title) }).toString())
-            .putInt("current", keep.indexOf(current).coerceAtLeast(0)).apply()
-    }
-
-    private fun restoreTabs() {
-        val a = JSONArray(prefs.getString("tabs", "[]"))
-        for (i in 0 until a.length()) tabs += Tab(false, this).apply {
-            pendingUrl = a.getJSONObject(i).getString("url"); title = a.getJSONObject(i).optString("title")
-        }
-    }
-
-    override fun changed(tab: Tab) {
-        if (tab !== current) return
-        if (tab.pendingUrl != null && !tab.session.isOpen) { select(tab); return } // Seite war abgestürzt
-        ui.tabCount.text = tabs.size.toString()
-        ui.back.isEnabled = tab.canGoBack; ui.back.alpha = if (tab.canGoBack) 1f else .35f
-        ui.forward.isEnabled = tab.canGoForward; ui.forward.alpha = if (tab.canGoForward) 1f else .35f
-        ui.secure.setImageResource(if (tab.secure) R.drawable.ic_https else R.drawable.ic_web)
-        ui.reload.setImageResource(if (tab.progress < 100) R.drawable.ic_close else R.drawable.ic_refresh)
-        ui.progress.isInvisible = tab.progress >= 100
-        ui.progress.setProgressCompat(tab.progress, false)
-        if (!ui.address.hasFocus()) {
-            ui.address.setText(if (tab.url == HOME || tab.url.startsWith("data:")) "" else (Uri.parse(tab.url).host?.removePrefix("www.") ?: tab.url))
-        }
+    fun quit() {
+        clearEverything(c) { runOnUiThread { finishAndRemoveTask() } }
     }
 
     private fun goBack() {
+        val tab = c.store.state.selectedTab
         when {
             ui.player.isVisible && ui.player.isLocked -> ui.player.showUnlock()
-            pageFullscreen -> current?.session?.exitFullScreen()
-            ui.address.hasFocus() -> leaveAddress()
-            current?.canGoBack == true -> current?.session?.goBack()
-            tabs.size > 1 -> current?.let(::closeTab)
+            pageFullscreen -> c.sessions.exitFullscreen()
+            reader.onBackPressed() -> {}
+            sessionFeature.onBackPressed() -> {}
+            tab != null && (tab.parentId != null || tab.source is SessionState.Source.External) -> {
+                val external = tab.source is SessionState.Source.External
+                c.tabs.removeTab(tab.id, selectParentIfExists = true)
+                if (external) moveTaskToBack(true)
+                if (c.store.state.tabs.isEmpty()) c.tabs.addTab(HOME)
+            }
             else -> moveTaskToBack(true)
         }
     }
 
-    override fun external(url: String) {
-        val intent = runCatching { Intent.parseUri(url, Intent.URI_INTENT_SCHEME) }.getOrNull() ?: return
-        // Webseiten dürfen nur öffentlich angebotene Ziele öffnen
-        intent.addCategory(Intent.CATEGORY_BROWSABLE)
-        intent.component = null
-        intent.selector = null
-        intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK
-        MaterialAlertDialogBuilder(this).setMessage("Diese Seite möchte eine andere App öffnen.")
-            .setPositiveButton("Öffnen") { _, _ ->
-                runCatching { startActivity(intent) }.onFailure {
-                    val fallback = intent.getStringExtra("browser_fallback_url")
-                    if (fallback?.startsWith("https://") == true) current?.load(fallback) else toast("Keine passende App gefunden")
-                }
-            }.setNegativeButton("Abbrechen", null).show()
-    }
-
-    override fun linkMenu(tab: Tab, url: String) {
-        MaterialAlertDialogBuilder(this).setTitle(url.take(120)).setItems(arrayOf("In neuem Tab öffnen", "In privatem Tab öffnen", "Link kopieren")) { _, i ->
-            when (i) {
-                0 -> openTab(url, tab.private, load = true)
-                1 -> openTab(url, private = true, load = true)
-                2 -> getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Link", url))
-            }
-        }.show()
-    }
-
-    override fun download(response: WebResponse) {
-        val body = response.body ?: return
-        val headers = response.headers.mapKeys { it.key.lowercase() }
-        val mime = headers["content-type"]?.substringBefore(';')?.trim()
-        val name = URLUtil.guessFileName(response.uri, headers["content-disposition"], mime)
-        MaterialAlertDialogBuilder(this).setTitle("Herunterladen?").setMessage(name)
-            .setPositiveButton("Herunterladen") { _, _ ->
-                toast("Download gestartet")
-                Thread {
-                    val ok = runCatching { body.use { save(it, name, mime) } }.isSuccess
-                    runOnUiThread { toast(if (ok) "Gespeichert: $name" else "Download fehlgeschlagen: $name") }
-                }.start()
-            }
-            .setNegativeButton("Abbrechen") { d, _ -> d.cancel() }
-            .setOnCancelListener { Thread { runCatching { body.close() } }.start() }.show()
-    }
-
-    private fun save(input: java.io.InputStream, name: String, mime: String?) {
-        if (Build.VERSION.SDK_INT >= 29) {
-            val values = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, name)
-                mime?.let { put(MediaStore.Downloads.MIME_TYPE, it) }
-                put(MediaStore.Downloads.IS_PENDING, 1)
-            }
-            val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)!!
-            try {
-                contentResolver.openOutputStream(uri)!!.use { input.copyTo(it) }
-                contentResolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
-            } catch (e: Exception) { contentResolver.delete(uri, null, null); throw e }
-        } else {
-            File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), name).outputStream().use { input.copyTo(it) }
-        }
-    }
-
-    private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
-
     // ---- Vollbild und Player ----
-    override fun fullscreen(tab: Tab, on: Boolean) {
-        if (tab !== current) return
-        setPageFullscreen(on)
-        if (!on) closePlayer()
-    }
-
     private fun setPageFullscreen(on: Boolean) {
         if (pageFullscreen == on) return
         pageFullscreen = on
-        ui.bar.isVisible = !on
-        ui.progress.visibility = if (on) View.GONE else View.INVISIBLE
+        nav.fullscreen = on
         applySystemBars()
-        ui.root.setBackgroundColor(if (on) 0xFF000000.toInt() else getColor(R.color.bar))
-        ViewCompat.requestApplyInsets(ui.root)
-        if (!on) {
-            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            current?.let(::changed)
-        }
+        if (!on) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     }
 
     private fun applySystemBars() = WindowCompat.getInsetsController(window, window.decorView).run {
@@ -365,46 +336,48 @@ class MainActivity : ComponentActivity(), Tab.Host, PlayerView.Host {
         if (hasFocus && pageFullscreen) applySystemBars()
     }
 
-    override fun playerMessage(tab: Tab, port: WebExtension.Port, message: JSONObject) {
-        if (tab !== current) return
+    override fun onPlayerMessage(session: EngineSession, port: Port, message: JSONObject) {
+        val tab = c.store.state.selectedTab ?: return
+        if (c.store.state.findTab(session)?.id != tab.id) return
+        val frame = message.optString("id")
         when (message.optString("type")) {
             "enter" -> {
                 playerPort = port
+                playerFrame = frame
                 val s = VideoState.from(message)
                 ui.player.open(s)
                 orient(s)
                 if (inPopup) ui.player.setPopup(true)
                 updatePopup()
             }
-            "state" -> if (port === playerPort) {
+            "state" -> if (frame == playerFrame) {
                 val old = ui.player.state
                 val s = VideoState.from(message)
                 ui.player.update(s)
                 if (old?.width != s.width || old.height != s.height) orient(s)
                 if (old?.paused != s.paused || old.width != s.width || old.height != s.height) updatePopup()
             }
-            "exit" -> if (port === playerPort) closePlayer()
+            "exit" -> if (frame == playerFrame) closePlayer()
             "blocked" -> toast("Diese Seite erlaubt für das Video kein Vollbild")
         }
     }
 
-    override fun playerGone(tab: Tab, port: WebExtension.Port) { if (port === playerPort) closePlayer() }
-
     private fun orient(s: VideoState) {
-        if (inPopup || s.width == 0 || s.height == 0) return
+        if (!c.settings.playerRotate || inPopup || s.width == 0 || s.height == 0) return
         requestedOrientation = if (s.width > s.height) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
     }
 
     private fun closePlayer() {
         if (playerPort == null && !ui.player.isVisible) return
         playerPort = null
+        playerFrame = null
         ui.player.closeView()
         updatePopup()
     }
 
     override fun send(command: JSONObject) { playerPort?.postMessage(command) }
     override val playerWindow get() = window
-    override fun close() { current?.session?.exitFullScreen() }
+    override fun close() { c.sessions.exitFullscreen() }
     override fun rotate() {
         requestedOrientation = if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
             ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -439,7 +412,7 @@ class MainActivity : ComponentActivity(), Tab.Host, PlayerView.Host {
                 action(2, if (paused) R.drawable.ic_play_arrow else R.drawable.ic_pause, if (paused) R.string.play else R.string.pause),
                 action(3, R.drawable.ic_forward_10, R.string.skip),
             ))
-            if (Build.VERSION.SDK_INT >= 31) { setAutoEnterEnabled(s != null && !s.paused); setSeamlessResizeEnabled(true) }
+            if (Build.VERSION.SDK_INT >= 31) { setAutoEnterEnabled(c.settings.playerPopup && s != null && !s.paused); setSeamlessResizeEnabled(true) }
         }.build()
     }
 
@@ -452,7 +425,7 @@ class MainActivity : ComponentActivity(), Tab.Host, PlayerView.Host {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (Build.VERSION.SDK_INT < 31 && ui.player.state?.paused == false) popup()
+        if (Build.VERSION.SDK_INT < 31 && c.settings.playerPopup && ui.player.state?.paused == false) popup()
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
@@ -462,26 +435,40 @@ class MainActivity : ComponentActivity(), Tab.Host, PlayerView.Host {
     }
 
     // ---- Lebenszyklus ----
-    override fun onStart() { super.onStart(); current?.session?.takeIf { it.isOpen }?.setActive(true) }
+    override fun onStart() { super.onStart(); engineView.onStart() }
+    override fun onResume() { super.onResume(); engineView.onResume(); settingsChanged() }
+    override fun onPause() { engineView.onPause(); super.onPause() }
 
     override fun onStop() {
         super.onStop()
-        saveTabs()
-        if (isChangingConfigurations) return
-        tabs.forEach { it.pauseMedia() }
-        if (playerPort != null) ui.player.pause()
-        current?.session?.takeIf { it.isOpen }?.setActive(false)
+        engineView.onStop()
+        nav.privateUnlocked = false
+        if (!isChangingConfigurations && playerPort != null && !c.settings.backgroundPlayback) ui.player.pause()
     }
 
     override fun onDestroy() {
         unregisterReceiver(popupActions)
-        ui.gecko.releaseSession()
-        tabs.forEach { it.session.close() }
+        if (c.player.listener === this) c.player.listener = null
+        engineView.setActivityContext(null)
+        engineView.onDestroy()
         super.onDestroy()
     }
 
     companion object {
-        private const val HOME = "https://duckduckgo.com/"
         private const val ACTION_POPUP = "de.spule.browser.POPUP"
+        private const val REQUEST_PERMISSIONS = 71
+    }
+}
+
+/** Löscht Tabs, Verlauf, Cookies, Cache, Berechtigungen und die Download-Liste. */
+fun clearEverything(c: Components, done: () -> Unit) {
+    c.tabs.removeAllTabs(false)
+    c.downloads.removeAllDownloads()
+    c.scope.launch {
+        c.history.deleteEverything()
+        c.permissions.removeAll()
+        c.thumbnails.clearThumbnails()
+        c.icons.clear()
+        c.engine.clearData(Engine.BrowsingData.all(), onSuccess = done, onError = { done() })
     }
 }

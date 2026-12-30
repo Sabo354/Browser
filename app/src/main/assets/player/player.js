@@ -12,6 +12,8 @@
   let original = false;  // Nutzer will den Player der Seite
   let ticker = 0;
   let shadowStyle = null;
+  const id = Math.random().toString(36).slice(2); // mehrere Frames teilen sich eine Verbindung zur App
+  let showButton = true;
 
   // ---- Verbindung zur App ----
   function connect() {
@@ -23,7 +25,7 @@
     } catch (e) { port = null; }
     return port;
   }
-  function send(msg) { const p = connect(); if (p) { try { p.postMessage(msg); } catch (e) { port = null; } } }
+  function send(msg) { const p = connect(); if (p) { try { p.postMessage({ id, ...msg }); } catch (e) { port = null; } } }
 
   const num = (v) => (Number.isFinite(v) ? v : -1);
   function state(type) {
@@ -157,7 +159,14 @@
     if (v) enter(el, v);
   }, true);
 
+  // Seiten erfahren nicht, dass die App im Hintergrund ist, und spielen weiter
+  let background = false;
+  for (const e of ["visibilitychange", "webkitvisibilitychange"]) {
+    window.addEventListener(e, (ev) => { if (background && document.hidden) ev.stopImmediatePropagation(); }, true);
+  }
+
   function onCommand(m) {
+    if (m.type === "config") { showButton = m.button; background = m.background; placeButtons(); return; }
     const v = video;
     if (m.type === "exit") {
       if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
@@ -222,7 +231,7 @@
     for (const v of known) {
       if (!v.isConnected) { drop(v); continue; }
       const r = v.getBoundingClientRect();
-      const show = !document.fullscreenElement && r.width >= MIN_W && r.height >= MIN_H &&
+      const show = showButton && !document.fullscreenElement && r.width >= MIN_W && r.height >= MIN_H &&
         r.bottom > 48 && r.top < innerHeight - 20 && r.right > 48 && r.left < innerWidth &&
         (v.readyState > 0 || !v.paused) && !(v.muted && v.loop && !v.controls); // keine Deko-Videos
       let h = buttons.get(v);

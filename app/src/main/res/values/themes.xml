@@ -1,6 +1,15 @@
 <resources>
     <style name="Theme.Spule" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="colorPrimary">@color/accent</item>
+        <item name="colorOnPrimary">@color/bar</item>
+        <item name="colorSurface">@color/bar</item>
+        <item name="colorSurfaceContainer">@color/bar</item>
+        <item name="colorSurfaceContainerHigh">@color/bar</item>
+        <item name="colorSurfaceContainerHighest">@color/field</item>
+        <item name="colorOnSurface">@color/ink</item>
+        <item name="colorOnSurfaceVariant">@color/ink_soft</item>
+        <item name="android:statusBarColor">@color/bar</item>
+        <item name="android:navigationBarColor">@color/bar</item>
         <item name="android:windowBackground">@color/bar</item>
         <item name="android:windowLayoutInDisplayCutoutMode" tools:targetApi="27" xmlns:tools="http://schemas.android.com/tools">shortEdges</item>
     </style>

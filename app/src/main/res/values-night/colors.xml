@@ -1,7 +1,7 @@
 <resources>
     <color name="accent">#FF7A5C</color>
-    <color name="bar">#1C1614</color>
-    <color name="field">#2D2522</color>
-    <color name="ink">#F5ECE7</color>
-    <color name="ink_soft">#A99A93</color>
+    <color name="bar">#12141C</color>
+    <color name="field">#262A38</color>
+    <color name="ink">#ECEDF2</color>
+    <color name="ink_soft">#9A9FB0</color>
 </resources>

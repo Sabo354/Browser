@@ -3,11 +3,15 @@
 **Download:** [neueste Version unter Releases](https://github.com/Sabo354/Browser/releases/latest) (Android 9 oder neuer, 64-Bit-ARM).
 
 **Updates mit Obtainium:** „App hinzufügen“ und `https://github.com/Sabo354/Browser` eintragen.
-Android-Browser auf Basis von GeckoView (Firefox) mit eigenem Videoplayer nach dem Vorbild des Videoassistenten von Samsung Internet.
 
+Android-Browser auf Basis von Gecko und den [Android Components](https://mozac.org) von Firefox. Mit Firefox-Erweiterungen wie uBlock Origin, unbegrenzt vielen Tabs und eigenem Videoplayer nach dem Vorbild des Videoassistenten von Samsung Internet. Kein Produkt von Mozilla.
+
+Code in `app/src/main/java/de/spule/browser/`:
+
+- `Components.kt`: verbindet Engine, Tabs, Verlauf, Passwörter und Erweiterungen, legt alte Tabs schlafen. `Settings.kt`: alle Einstellungen.
+- `MainActivity.kt`: Dialoge, Berechtigungen, Vollbild, Pop-up-Fenster. `PlayerView.kt` und `PlayerBridge.kt`: Videoplayer und Verbindung zur Seite.
+- `BrowserUi.kt` (Leisten, Startseite), `TabTray.kt`, `SearchPage.kt`, `Sheets.kt` (Menü, Schutz, Übersetzen), `Library.kt` (Lesezeichen, Verlauf, Downloads), `AddonsPage.kt`, `SettingsPage.kt`: Oberfläche in Compose.
 - `app/src/main/assets/player/`: mitgelieferte Erweiterung. Findet Videos auf Seiten, zeigt den Knopf darauf und führt Befehle aus.
-- `PlayerView.kt`: Bedienoberfläche (Wischgesten, Tempo, Sperre, Bildformat, Untertitel).
-- `MainActivity.kt`: Browser, Tabs, Vollbild und Pop-up-Fenster. `Tab.kt`: eine Gecko-Sitzung. `Prompts.kt`: Dialoge von Webseiten.
 
 Das Video bleibt in der Firefox-Engine. Deshalb gehen auch Streams ohne direkte Datei-Adresse (MSE).
 
