@@ -14,11 +14,14 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.PopupMenu
 import android.widget.SeekBar
+import androidx.core.view.isInvisible
 import androidx.core.view.isVisible
 import de.spule.browser.databinding.PlayerBinding
 import org.json.JSONObject
 import kotlin.math.abs
+import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sign
 
 /** Zustand des Videos, wie ihn die Seite meldet. Zeiten in Sekunden. */
 data class VideoState(
@@ -106,11 +109,8 @@ class PlayerView(context: Context, attrs: AttributeSet?) : FrameLayout(context, 
             val moveY = (first.y - e.y) / height
             when (drag) {
                 Drag.SEEK -> state?.let { s ->
-                    // Ganze Breite entspricht 90 Sekunden, bei langen Videos bis zu 5 Minuten
-                    val span = ((s.duration - s.start) * 0.1).coerceIn(90.0, 300.0)
-                    dragTarget = (dragBase + moveX * span).coerceIn(s.start, s.duration)
-                    val delta = (dragTarget - dragBase).roundToInt()
-                    hud(null, "${clock(dragTarget - s.start)}   ${if (delta < 0) "−" else "+"}${clock(abs(delta).toDouble())}", sticky = true)
+                    dragTarget = (dragBase + scrubOffset(moveX.toDouble(), s.duration - s.start)).coerceIn(s.start, s.duration)
+                    showScrub(s)
                 }
                 Drag.VOLUME -> {
                     val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
@@ -134,6 +134,7 @@ class PlayerView(context: Context, attrs: AttributeSet?) : FrameLayout(context, 
         override fun onScaleEnd(d: ScaleGestureDetector) = Unit
         override fun onScale(d: ScaleGestureDetector): Boolean {
             if (locked || abs(d.scaleFactor - 1) < 0.08f) return false
+            if (drag == Drag.SEEK) endScrub()
             drag = Drag.IGNORE
             setFit(if (d.scaleFactor > 1) "cover" else "contain")
             return true
@@ -183,7 +184,7 @@ class PlayerView(context: Context, attrs: AttributeSet?) : FrameLayout(context, 
         gestures.onTouchEvent(e)
         if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) {
             if (drag == Drag.SEEK && e.actionMasked == MotionEvent.ACTION_UP) seekTo(dragTarget)
-            if (drag != Drag.NONE) hudOff()
+            if (drag == Drag.SEEK) endScrub() else if (drag != Drag.NONE) hudOff()
             drag = Drag.NONE
             rateBeforeBoost?.let { r -> command("rate") { put("rate", r) }; hudOff() }
             rateBeforeBoost = null
@@ -208,6 +209,45 @@ class PlayerView(context: Context, attrs: AttributeSet?) : FrameLayout(context, 
             else -> 0.0
         }
         dragTarget = dragBase
+        if (drag == Drag.SEEK) beginScrub()
+    }
+
+    // ---- Spulen per Wischen ----
+    /** Kurze Wege spulen genau, lange immer schneller. Ein Wisch über die ganze Breite reicht durch das Video, höchstens 45 Minuten. */
+    private fun scrubOffset(move: Double, length: Double): Double {
+        val way = abs(move)
+        val fine = minOf(90.0, length)
+        return sign(move) * (fine * way + (length.coerceAtMost(2700.0) - fine) * way.pow(2.2))
+    }
+
+    /** Beim Wischen bleibt nur die Zeitleiste stehen, die Zeit erscheint groß in der Mitte. */
+    private fun beginScrub() {
+        removeCallbacks(hideControls)
+        dragging = true
+        setScrubLook(true)
+        ui.controls.isVisible = true
+    }
+
+    private fun showScrub(s: VideoState) {
+        val delta = (dragTarget - dragBase).roundToInt()
+        ui.scrubTime.text = clock(dragTarget - s.start)
+        ui.scrubDelta.text = "(${if (delta < 0) "-" else "+"}${clock(abs(delta).toDouble())})"
+        ui.scrub.isVisible = true
+        ui.time.text = clock(dragTarget - s.start)
+        ui.seek.progress = ((dragTarget - s.start) / (s.duration - s.start) * 1000).roundToInt()
+    }
+
+    private fun endScrub() {
+        dragging = false
+        ui.controls.isVisible = false
+        setScrubLook(false)
+        if (state?.paused == true) showControls(true)
+    }
+
+    private fun setScrubLook(on: Boolean) {
+        listOf(ui.topRow, ui.centerRow, ui.buttonRow).forEach { it.isInvisible = on }
+        ui.controls.background.alpha = if (on) 90 else 255
+        if (!on) ui.scrub.isVisible = false
     }
 
     private fun brightness(): Double {
@@ -232,6 +272,8 @@ class PlayerView(context: Context, attrs: AttributeSet?) : FrameLayout(context, 
         keepScreenOn = false
         drag = Drag.NONE
         rateBeforeBoost = null
+        dragging = false
+        setScrubLook(false)
         listOf(hideControls, hideHud, hideUnlock).forEach(::removeCallbacks)
         ui.hud.isVisible = false
         host.playerWindow.attributes = host.playerWindow.attributes.apply { screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE }
@@ -246,7 +288,7 @@ class PlayerView(context: Context, attrs: AttributeSet?) : FrameLayout(context, 
         state = s
         keepScreenOn = !s.paused
         ui.title.text = s.title
-        ui.play.setImageResource(if (s.paused) R.drawable.ic_play_arrow else R.drawable.ic_pause)
+        ui.play.setImageResource(if (s.paused) R.drawable.ic_player_play else R.drawable.ic_player_pause)
         ui.play.contentDescription = context.getString(if (s.paused) R.string.play else R.string.pause)
         ui.waiting.isVisible = s.waiting
         ui.mute.setImageResource(if (s.muted) R.drawable.ic_volume_off else R.drawable.ic_volume_up)
@@ -264,7 +306,7 @@ class PlayerView(context: Context, attrs: AttributeSet?) : FrameLayout(context, 
                 ui.seek.secondaryProgress = ((s.buffered - s.start) / span * 1000).roundToInt()
             }
         }
-        if (wasPaused != null && wasPaused != s.paused && ui.controls.isVisible) showControls(true)
+        if (wasPaused != null && wasPaused != s.paused && ui.controls.isVisible && drag != Drag.SEEK) showControls(true)
     }
 
     // ---- Befehle ----

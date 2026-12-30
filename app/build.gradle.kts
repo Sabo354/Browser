@@ -14,8 +14,8 @@ android {
         applicationId = "de.spule.browser"
         minSdk = 28 // Erst ab Android 9 gibt es den Schlüsselwechsel (Signatur v3)
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.4"
+        versionCode = 5
+        versionName = "0.5"
         ndk { abiFilters += (findProperty("abi") as String? ?: "arm64-v8a") }
     }
     compileOptions {

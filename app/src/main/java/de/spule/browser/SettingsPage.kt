@@ -186,7 +186,7 @@ private fun PlayerSettings(a: MainActivity) {
         item { Toggle("Im Hintergrund weiterspielen", "Der Ton läuft bei ausgeschaltetem Bildschirm weiter. Steuern kannst du ihn über die Benachrichtigung.", s.backgroundPlayback) { s.backgroundPlayback = it } }
         item { Choice("Automatische Wiedergabe auf Websites", listOf("allow" to "Ton und Video erlauben", "audio" to "Nur Ton blockieren", "block" to "Ton und Video blockieren"), s.autoplay) { s.autoplay = it } }
         item { Heading("Gesten im Player") }
-        item { Note("Doppeltippen links oder rechts springt 10 Sekunden. Wischen zur Seite spult, links hoch und runter ändert die Helligkeit, rechts die Lautstärke. Gedrückt halten spielt doppelt so schnell. Zwei Finger füllen das Bild.") }
+        item { Note("Doppeltippen links oder rechts springt 10 Sekunden. Wischen zur Seite spult, je weiter du wischst, desto mehr. Links hoch und runter ändert die Helligkeit, rechts die Lautstärke. Gedrückt halten spielt doppelt so schnell. Zwei Finger füllen das Bild.") }
     }
 }
 
